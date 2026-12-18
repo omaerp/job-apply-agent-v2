@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from concurrent.futures import ThreadPoolExecutor, as_completed
+from datetime import datetime, timezone
 from html import unescape
 from typing import Any
 
@@ -11,6 +12,25 @@ import requests
 
 USER_AGENT = "job-apply-agent-v2/0.1"
 REQUEST_TIMEOUT = 15
+
+
+def _norm_ts(raw: Any) -> str:
+    if raw is None or raw == "":
+        return ""
+    if isinstance(raw, (int, float)):
+        secs = raw / 1000.0 if raw > 1e12 else float(raw)
+        try:
+            return datetime.fromtimestamp(secs, tz=timezone.utc).isoformat(timespec="seconds")
+        except Exception:
+            return ""
+    s = str(raw).strip()
+    try:
+        dt = datetime.fromisoformat(s.replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.astimezone(timezone.utc).isoformat(timespec="seconds")
+    except Exception:
+        return s[:19]
 
 
 def _fetch_greenhouse(company: str, slug: str) -> list[dict[str, str]]:
@@ -22,6 +42,7 @@ def _fetch_greenhouse(company: str, slug: str) -> list[dict[str, str]]:
             "title": item.get("title") or "",
             "location": (item.get("location") or {}).get("name") or "",
             "url": item.get("absolute_url") or "",
+            "posted_at": _norm_ts(item.get("first_published") or item.get("updated_at")),
         }
         for item in r.json().get("jobs", [])
     ]
@@ -35,7 +56,13 @@ def _fetch_ashby(company: str, slug: str) -> list[dict[str, str]]:
         loc = item.get("location") or ""
         if item.get("isRemote") and "remote" not in loc.lower():
             loc = f"{loc} (Remote)".strip()
-        out.append({"company": company, "title": item.get("title") or "", "location": loc, "url": item.get("jobUrl") or item.get("applyUrl") or ""})
+        out.append({
+            "company": company,
+            "title": item.get("title") or "",
+            "location": loc,
+            "url": item.get("jobUrl") or item.get("applyUrl") or "",
+            "posted_at": _norm_ts(item.get("publishedAt") or item.get("updatedAt")),
+        })
     return out
 
 
@@ -49,6 +76,7 @@ def _fetch_lever(company: str, slug: str) -> list[dict[str, str]]:
             "title": item.get("text") or "",
             "location": (item.get("categories") or {}).get("location") or "",
             "url": item.get("hostedUrl") or item.get("applyUrl") or "",
+            "posted_at": _norm_ts(item.get("createdAt")),
         }
         for item in (data if isinstance(data, list) else [])
     ]
@@ -82,6 +110,7 @@ def discover_jobs(
     matches: list[dict[str, str]] = []
     scanned = 0
     local_seen = set(seen_urls)
+    seen_title_keys: set[tuple[str, str]] = set()
 
     with ThreadPoolExecutor(max_workers=8) as pool:
         futs = [pool.submit(_fetch_one, c) for c in companies]
@@ -95,6 +124,9 @@ def discover_jobs(
                 if not url or url in local_seen:
                     continue
                 tl = j["title"].lower()
+                tkey = (j["company"].lower(), re.sub(r"[^a-z0-9]+", " ", tl).strip())
+                if tkey in seen_title_keys:
+                    continue
                 if any(b.lower() in tl for b in exclude_keywords if b.strip()):
                     continue
                 if include_keywords and not any(k.lower() in tl for k in include_keywords if k.strip()):
@@ -103,9 +135,10 @@ def discover_jobs(
                 if allowed_locations and loc_l and not any(a.lower() in loc_l for a in allowed_locations if a.strip()):
                     continue
                 local_seen.add(url)
+                seen_title_keys.add(tkey)
                 matches.append(j)
 
-    matches.sort(key=lambda x: (x["company"].lower(), x["title"].lower()))
+    matches.sort(key=lambda x: (x.get("posted_at") or "", x["company"].lower()), reverse=True)
     return matches[:limit], scanned
 
 
@@ -117,6 +150,7 @@ def _html_to_text(raw_html: str) -> str:
     text = re.sub(r"(?i)<li[^>]*>", "• ", text)
     text = re.sub(r"<[^>]+>", " ", text)
     text = unescape(text)
+    text = re.sub(r"[\ue000-\uf8ff]", "", text)
     lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in text.splitlines()]
     noise = {"apply", "apply now", "apply for this job", "share", "back to jobs", "cookie settings", "accept all"}
     cleaned = "\n".join(ln for ln in lines if ln and ln.lower() not in noise)

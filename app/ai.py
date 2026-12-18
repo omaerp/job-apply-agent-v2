@@ -19,10 +19,35 @@ class OnboardingSuggestion(BaseModel):
     location: str = ""
     linkedin: str = ""
     current_background: str = Field(description="1-2 sentence summary of candidate's current experience")
-    suggested_target_roles: list[str] = Field(default_factory=list, description="5-7 target job title keywords")
+    suggested_target_roles: list[str] = Field(default_factory=list, description="8-12 target job title keywords including generalist/adjacent roles")
     suggested_exclude_keywords: list[str] = Field(default_factory=list, description="5-8 irrelevant seniority/role words to exclude")
     suggested_locations: list[str] = Field(default_factory=list, description="Preferred cities + Remote")
     suggested_salary_range: str = ""
+    suggested_tracks: list[str] = Field(
+        default_factory=list,
+        description="3 distinct career track names tailored to this user (e.g., ['Strategic Finance', 'Strategy & Operations', 'Chief of Staff'])",
+    )
+    enhancer_questions: list[str] = Field(
+        default_factory=list,
+        description=(
+            "5 sharp, tailored interview questions specifically about THIS candidate's resume to uncover "
+            "hidden projects, metrics, leadership, automation/tools, and cross-functional wins they left off their 1-page resume"
+        ),
+    )
+
+
+class BatchScoreItem(BaseModel):
+    job_id: int
+    match_score: int = Field(ge=0, le=100)
+    should_apply: bool
+    recommended_track: str = Field(default="", description="Exact track name from the candidate's available tracks")
+    strengths: list[str] = Field(default_factory=list, description="2-3 crisp highlight bullets (<=12 words each)")
+    gaps: list[str] = Field(default_factory=list, description="1-2 crisp watchout/gap bullets (<=12 words each)")
+    summary: str = Field(description="1 concise sentence explaining the score")
+
+
+class BatchScoreResult(BaseModel):
+    scores: list[BatchScoreItem] = Field(default_factory=list)
 
 
 class JobEvaluation(BaseModel):
@@ -92,41 +117,99 @@ class GeminiCareerAI:
 
     def suggest_onboarding(self, resume_text: str, career_goal: str = "") -> OnboardingSuggestion:
         return self._call(
-            system="Extract the candidate's real contact info and recommend tailored job-search keywords based on their resume and career goal.",
+            system=(
+                "Extract the candidate's real contact info, recommend 8-12 target job keywords (including generalist/adjacent roles), "
+                "suggest 3 distinct Role-Track names for their resume library, AND generate 5 targeted 'Experience Enhancer' "
+                "questions specifically designed to pull out impactful real projects, metrics, tools, and leadership wins "
+                "that didn't fit on their 1-page resume."
+            ),
             prompt=f"CAREER GOAL:\n{career_goal or 'Not specified'}\n\nRESUME:\n{resume_text[:12000]}",
             schema=OnboardingSuggestion,
         )
 
-    def evaluate(self, profile: dict[str, Any], resume_text: str, url: str, desc: str) -> JobEvaluation:
+    def evaluate_batch(
+        self,
+        profile: dict[str, Any],
+        resume_text: str,
+        dossier_text: str,
+        tracks: list[str],
+        jobs: list[dict[str, Any]],
+    ) -> list[BatchScoreItem]:
+        jobs_payload = [
+            {
+                "job_id": j["id"],
+                "company": j.get("company") or "",
+                "role_title": j.get("role_title") or "",
+                "location": j.get("location") or "",
+                "excerpt": (j.get("description") or "")[:2400],
+            }
+            for j in jobs
+        ]
+        cand = (
+            f"Candidate: {profile.get('full_name', '')} ({profile.get('location', '')})\n"
+            f"Goal/Background: {profile.get('current_background', '')}\n"
+            f"Resume:\n{resume_text[:3200]}\n\n"
+            f"Additional Experience Bank:\n{dossier_text[:3200]}"
+        )
+        res = self._call(
+            system=(
+                "You are a candid recruiter batch-scoring multiple jobs for one candidate. "
+                "For EVERY job_id, return match_score (0-100), should_apply, recommended_track (pick the best exact match "
+                f"from {tracks or ['Primary']}), 2-3 short highlight strengths (<=12 words each), 1-2 short watchouts/gaps "
+                "(<=12 words each), and a 1-sentence summary. Be strict on years-of-experience mismatches."
+            ),
+            prompt=f"CANDIDATE:\n{cand}\n\nJOBS TO SCORE:\n{json.dumps(jobs_payload, ensure_ascii=False)}",
+            schema=BatchScoreResult,
+        )
+        return res.scores
+
+    def evaluate(self, profile: dict[str, Any], resume_text: str, url: str, desc: str, dossier_text: str = "") -> JobEvaluation:
         return self._call(
-            system="You are a candid recruiter. Evaluate candidate fit truthfully from 0 to 100.",
+            system="You are a candid recruiter. Evaluate candidate fit truthfully from 0 to 100 using both resume and experience bank.",
             prompt=(
                 f"JOB URL: {url}\n\nJOB DESCRIPTION:\n{desc[:16000]}\n\n"
-                f"CANDIDATE PROFILE:\n{json.dumps(profile, indent=2)}\n\nRESUME:\n{resume_text[:10000]}"
+                f"CANDIDATE PROFILE:\n{json.dumps(profile, indent=2)}\n\nRESUME:\n{resume_text[:10000]}\n\n"
+                f"EXPERIENCE BANK:\n{dossier_text[:10000]}"
             ),
             schema=JobEvaluation,
         )
 
-    def tailor_cover(self, profile: dict[str, Any], resume_text: str, desc: str, ev: JobEvaluation) -> TailoredMaterials:
+    def tailor_cover(self, profile: dict[str, Any], resume_text: str, desc: str, ev: JobEvaluation, dossier_text: str = "") -> TailoredMaterials:
         return self._call(
-            system="Write a concise, authentic 200-280 word cover letter and short 'Why this company?' answer. Never fabricate experience.",
+            system=(
+                "Write a concise, authentic 220-280 word cover letter and short 'Why this company?' answer. "
+                "Format the cover letter as 3-4 clean paragraphs separated by blank lines (\\n\\n). Never fabricate experience."
+            ),
             prompt=(
                 f"ROLE: {ev.role_title} at {ev.company}\nSTRENGTHS: {', '.join(ev.strengths)}\n\n"
-                f"JOB DESCRIPTION:\n{desc[:14000]}\n\nRESUME:\n{resume_text[:10000]}"
+                f"JOB DESCRIPTION:\n{desc[:14000]}\n\nRESUME:\n{resume_text[:10000]}\n\n"
+                f"EXPERIENCE BANK:\n{dossier_text[:10000]}"
             ),
             schema=TailoredMaterials,
         )
 
-    def tailor_resume(self, profile: dict[str, Any], resume_text: str, desc: str, ev: JobEvaluation) -> TailoredResume:
+    def build_track_resume(
+        self,
+        *,
+        track_name: str,
+        profile: dict[str, Any],
+        resume_text: str,
+        dossier_text: str,
+    ) -> TailoredResume:
         return self._call(
             system=(
-                "Tailor this 1-page executive resume for the target role. NEVER fabricate employers, titles, "
-                "dates, degrees, tools, or numbers. Reorder and sharpen existing bullets so the most relevant "
-                "impact leads at the top and the resume fits cleanly on 1 page."
+                f"Build a crisp, full-page 1-page executive resume tailored for the '{track_name}' career track "
+                "using BOTH the candidate's original resume AND their Experience Enhancer answers. STRICT RULES:\n"
+                "1. NEVER fabricate employers, titles, dates, degrees, tools, or numbers.\n"
+                "2. Preserve all work experience blocks, education, certifications, and skills.\n"
+                "3. Select and elevate 7-8 strong bullets (20-30 words each) for the primary role so the resume "
+                "fills ~90-96% of 1 US Letter page cleanly without spilling to page 2."
             ),
             prompt=(
-                f"TARGET ROLE: {ev.role_title} at {ev.company}\nSTRENGTHS: {', '.join(ev.strengths)}\n\n"
-                f"JOB DESCRIPTION:\n{desc[:14000]}\n\nORIGINAL RESUME:\n{resume_text[:10000]}"
+                f"TARGET CAREER TRACK: {track_name}\n\n"
+                f"PROFILE:\n{json.dumps(profile, indent=2)}\n\n"
+                f"ORIGINAL RESUME:\n{resume_text[:10000]}\n\n"
+                f"EXPERIENCE ENHANCER ANSWERS (EXTRA REAL PROJECTS):\n{dossier_text[:10000]}"
             ),
             schema=TailoredResume,
         )

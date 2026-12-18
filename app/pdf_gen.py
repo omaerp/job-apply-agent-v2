@@ -31,14 +31,14 @@ def render_resume_pdf_bytes(resume: dict) -> bytes:
 
     st_name = ParagraphStyle("Name", parent=base["Normal"], fontName="Helvetica-Bold", fontSize=17, leading=20, alignment=1, textColor=NAVY, spaceAfter=2)
     st_contact = ParagraphStyle("Contact", parent=base["Normal"], fontName="Helvetica", fontSize=8.8, leading=11, alignment=1, textColor=MUTED, spaceAfter=6)
-    st_sec = ParagraphStyle("Sec", parent=base["Normal"], fontName="Helvetica-Bold", fontSize=9.4, leading=11, textColor=NAVY, spaceBefore=6, spaceAfter=2)
-    st_company = ParagraphStyle("Comp", parent=base["Normal"], fontName="Helvetica-Bold", fontSize=9.4, leading=11.5, textColor=CHARCOAL)
-    st_loc = ParagraphStyle("Loc", parent=base["Normal"], fontName="Helvetica", fontSize=8.8, leading=11.5, alignment=2, textColor=MUTED)
-    st_role = ParagraphStyle("Role", parent=base["Normal"], fontName="Helvetica-BoldOblique", fontSize=8.9, leading=11, textColor=CHARCOAL)
-    st_dates = ParagraphStyle("Dates", parent=base["Normal"], fontName="Helvetica-Oblique", fontSize=8.6, leading=11, alignment=2, textColor=MUTED)
-    st_note = ParagraphStyle("Note", parent=base["Normal"], fontName="Helvetica-BoldOblique", fontSize=8.6, leading=10.5, textColor=NAVY, spaceBefore=1, spaceAfter=2)
-    st_bullet = ParagraphStyle("Bullet", parent=base["Normal"], fontName="Helvetica", fontSize=8.7, leading=11.2, leftIndent=12, firstLineIndent=-8, textColor=CHARCOAL, spaceAfter=2)
-    st_body = ParagraphStyle("Body", parent=base["Normal"], fontName="Helvetica", fontSize=8.7, leading=11.2, textColor=CHARCOAL, spaceAfter=2)
+    st_sec = ParagraphStyle("Sec", parent=base["Normal"], fontName="Helvetica-Bold", fontSize=9.8, leading=12, textColor=NAVY, spaceBefore=8, spaceAfter=2.5)
+    st_company = ParagraphStyle("Comp", parent=base["Normal"], fontName="Helvetica-Bold", fontSize=9.6, leading=12, textColor=CHARCOAL)
+    st_loc = ParagraphStyle("Loc", parent=base["Normal"], fontName="Helvetica", fontSize=9.0, leading=12, alignment=2, textColor=MUTED)
+    st_role = ParagraphStyle("Role", parent=base["Normal"], fontName="Helvetica-BoldOblique", fontSize=9.1, leading=11.5, textColor=CHARCOAL)
+    st_dates = ParagraphStyle("Dates", parent=base["Normal"], fontName="Helvetica-Oblique", fontSize=8.8, leading=11.5, alignment=2, textColor=MUTED)
+    st_note = ParagraphStyle("Note", parent=base["Normal"], fontName="Helvetica-BoldOblique", fontSize=8.9, leading=11, textColor=NAVY, spaceBefore=1.5, spaceAfter=2.5)
+    st_bullet = ParagraphStyle("Bullet", parent=base["Normal"], fontName="Helvetica", fontSize=9.1, leading=12.0, leftIndent=12, firstLineIndent=-8, textColor=CHARCOAL, spaceAfter=2.8)
+    st_body = ParagraphStyle("Body", parent=base["Normal"], fontName="Helvetica", fontSize=9.1, leading=12.0, textColor=CHARCOAL, spaceAfter=2.5)
 
     def two_col(lp: Paragraph, rp: Paragraph) -> Table:
         t = Table([[lp, rp]], colWidths=[usable_w * 0.72, usable_w * 0.28])

@@ -5,5 +5,13 @@
     "app/main.py": {
       "maxDuration": 300
     }
+  },
+  "schedules": {
+    "morning-job-refresh-v2": {
+      "schedule": "0 8 * * *",
+      "timezone": "America/New_York",
+      "path": "/api/cron/morning-refresh",
+      "requestMethod": "POST"
+    }
   }
 }

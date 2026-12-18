@@ -73,12 +73,16 @@ class MultiTenantStore:
                         profile_json TEXT NOT NULL DEFAULT '{}',
                         resume_text TEXT NOT NULL DEFAULT '',
                         resume_pdf_b64 TEXT NOT NULL DEFAULT '',
+                        dossier_text TEXT NOT NULL DEFAULT '',
+                        track_resumes_json TEXT NOT NULL DEFAULT '{}',
                         companies_json TEXT NOT NULL DEFAULT '[]',
                         onboarding_complete INTEGER NOT NULL DEFAULT 0,
                         updated_at TEXT NOT NULL
                     );
                     """
                 )
+                conn.execute("ALTER TABLE profiles ADD COLUMN IF NOT EXISTS dossier_text TEXT NOT NULL DEFAULT ''")
+                conn.execute("ALTER TABLE profiles ADD COLUMN IF NOT EXISTS track_resumes_json TEXT NOT NULL DEFAULT '{}'")
                 conn.execute(
                     """
                     CREATE TABLE IF NOT EXISTS jobs (
@@ -90,6 +94,8 @@ class MultiTenantStore:
                         location TEXT NOT NULL DEFAULT '',
                         match_score INTEGER,
                         status TEXT NOT NULL DEFAULT 'queued',
+                        resume_track TEXT NOT NULL DEFAULT '',
+                        posted_at TEXT NOT NULL DEFAULT '',
                         summary TEXT NOT NULL DEFAULT '',
                         description TEXT NOT NULL DEFAULT '',
                         evaluation_json TEXT NOT NULL DEFAULT '',
@@ -101,6 +107,8 @@ class MultiTenantStore:
                     );
                     """
                 )
+                conn.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS resume_track TEXT NOT NULL DEFAULT ''")
+                conn.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS posted_at TEXT NOT NULL DEFAULT ''")
                 conn.execute(
                     """
                     CREATE TABLE IF NOT EXISTS kv_store (
@@ -128,6 +136,8 @@ class MultiTenantStore:
                         profile_json TEXT NOT NULL DEFAULT '{}',
                         resume_text TEXT NOT NULL DEFAULT '',
                         resume_pdf_b64 TEXT NOT NULL DEFAULT '',
+                        dossier_text TEXT NOT NULL DEFAULT '',
+                        track_resumes_json TEXT NOT NULL DEFAULT '{}',
                         companies_json TEXT NOT NULL DEFAULT '[]',
                         onboarding_complete INTEGER NOT NULL DEFAULT 0,
                         updated_at TEXT NOT NULL
@@ -141,6 +151,8 @@ class MultiTenantStore:
                         location TEXT NOT NULL DEFAULT '',
                         match_score INTEGER,
                         status TEXT NOT NULL DEFAULT 'queued',
+                        resume_track TEXT NOT NULL DEFAULT '',
+                        posted_at TEXT NOT NULL DEFAULT '',
                         summary TEXT NOT NULL DEFAULT '',
                         description TEXT NOT NULL DEFAULT '',
                         evaluation_json TEXT NOT NULL DEFAULT '',
@@ -246,6 +258,14 @@ class MultiTenantStore:
 
     # --- Profiles (Questionnaire + Resume + Target Companies) ---
 
+    def list_active_user_ids(self) -> list[int]:
+        rows = self._exec(
+            "SELECT user_id FROM profiles WHERE onboarding_complete = 1",
+            "SELECT user_id FROM profiles WHERE onboarding_complete = 1",
+            fetch="all",
+        )
+        return [int(r["user_id"]) for r in rows]
+
     def get_profile(self, user_id: int) -> dict[str, Any]:
         row = self._exec(
             "SELECT * FROM profiles WHERE user_id = %s",
@@ -258,6 +278,8 @@ class MultiTenantStore:
                 "user_id": user_id,
                 "profile": {},
                 "resume_text": "",
+                "dossier_text": "",
+                "track_resumes": {},
                 "has_resume_pdf": False,
                 "companies": [],
                 "onboarding_complete": False,
@@ -267,6 +289,8 @@ class MultiTenantStore:
             "profile": json.loads(row["profile_json"] or "{}"),
             "resume_text": row["resume_text"] or "",
             "resume_pdf_b64": row["resume_pdf_b64"] or "",
+            "dossier_text": row.get("dossier_text") or "",
+            "track_resumes": json.loads(row.get("track_resumes_json") or "{}"),
             "has_resume_pdf": bool(row["resume_pdf_b64"]),
             "companies": json.loads(row["companies_json"] or "[]"),
             "onboarding_complete": bool(row["onboarding_complete"]),
@@ -279,6 +303,8 @@ class MultiTenantStore:
         profile: dict[str, Any] | None = None,
         resume_text: str | None = None,
         resume_pdf_b64: str | None = None,
+        dossier_text: str | None = None,
+        track_resumes: dict[str, Any] | None = None,
         companies: list[dict[str, str]] | None = None,
         onboarding_complete: bool | None = None,
     ) -> None:
@@ -286,43 +312,49 @@ class MultiTenantStore:
         p_json = json.dumps(profile if profile is not None else existing["profile"], ensure_ascii=False)
         r_text = resume_text if resume_text is not None else existing["resume_text"]
         r_b64 = resume_pdf_b64 if resume_pdf_b64 is not None else existing.get("resume_pdf_b64", "")
+        d_text = dossier_text if dossier_text is not None else existing.get("dossier_text", "")
+        t_json = json.dumps(track_resumes if track_resumes is not None else existing.get("track_resumes", {}), ensure_ascii=False)
         c_json = json.dumps(companies if companies is not None else existing["companies"], ensure_ascii=False)
         ob = int(onboarding_complete if onboarding_complete is not None else existing["onboarding_complete"])
         now = _utc_now()
         self._exec(
             """
-            INSERT INTO profiles (user_id, profile_json, resume_text, resume_pdf_b64, companies_json, onboarding_complete, updated_at)
-            VALUES (%s, %s, %s, %s, %s, %s, %s)
+            INSERT INTO profiles (user_id, profile_json, resume_text, resume_pdf_b64, dossier_text, track_resumes_json, companies_json, onboarding_complete, updated_at)
+            VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s)
             ON CONFLICT (user_id) DO UPDATE SET
               profile_json = EXCLUDED.profile_json,
               resume_text = EXCLUDED.resume_text,
               resume_pdf_b64 = EXCLUDED.resume_pdf_b64,
+              dossier_text = EXCLUDED.dossier_text,
+              track_resumes_json = EXCLUDED.track_resumes_json,
               companies_json = EXCLUDED.companies_json,
               onboarding_complete = EXCLUDED.onboarding_complete,
               updated_at = EXCLUDED.updated_at
             """,
             """
-            INSERT INTO profiles (user_id, profile_json, resume_text, resume_pdf_b64, companies_json, onboarding_complete, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?)
+            INSERT INTO profiles (user_id, profile_json, resume_text, resume_pdf_b64, dossier_text, track_resumes_json, companies_json, onboarding_complete, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(user_id) DO UPDATE SET
               profile_json = excluded.profile_json,
               resume_text = excluded.resume_text,
               resume_pdf_b64 = excluded.resume_pdf_b64,
+              dossier_text = excluded.dossier_text,
+              track_resumes_json = excluded.track_resumes_json,
               companies_json = excluded.companies_json,
               onboarding_complete = excluded.onboarding_complete,
               updated_at = excluded.updated_at
             """,
-            (user_id, p_json, r_text, r_b64, c_json, ob, now),
+            (user_id, p_json, r_text, r_b64, d_text, t_json, c_json, ob, now),
         )
 
     # --- Jobs (scoped strictly by user_id) ---
 
     def list_jobs(self, user_id: int) -> list[dict[str, Any]]:
         return self._exec(
-            "SELECT id, url, company, role_title, location, match_score, status, summary, created_at, updated_at, "
-            "(tailored_resume_json != '') AS has_tailored_pdf FROM jobs WHERE user_id = %s ORDER BY updated_at DESC",
-            "SELECT id, url, company, role_title, location, match_score, status, summary, created_at, updated_at, "
-            "(tailored_resume_json != '') AS has_tailored_pdf FROM jobs WHERE user_id = ? ORDER BY updated_at DESC",
+            "SELECT id, url, company, role_title, location, match_score, status, resume_track, posted_at, summary, evaluation_json, created_at, updated_at "
+            "FROM jobs WHERE user_id = %s ORDER BY match_score DESC NULLS LAST, posted_at DESC, updated_at DESC",
+            "SELECT id, url, company, role_title, location, match_score, status, resume_track, posted_at, summary, evaluation_json, created_at, updated_at "
+            "FROM jobs WHERE user_id = ? ORDER BY (match_score IS NULL), match_score DESC, posted_at DESC, updated_at DESC",
             (user_id,),
             fetch="all",
         )
@@ -335,7 +367,7 @@ class MultiTenantStore:
             fetch="one",
         )
 
-    def insert_discovered(self, user_id: int, *, url: str, company: str, role_title: str, location: str) -> bool:
+    def insert_discovered(self, user_id: int, *, url: str, company: str, role_title: str, location: str, posted_at: str = "") -> bool:
         existing = self._exec(
             "SELECT id FROM jobs WHERE user_id = %s AND url = %s",
             "SELECT id FROM jobs WHERE user_id = ? AND url = ?",
@@ -346,13 +378,55 @@ class MultiTenantStore:
             return False
         now = _utc_now()
         self._exec(
-            "INSERT INTO jobs (user_id, url, company, role_title, location, status, created_at, updated_at) "
-            "VALUES (%s, %s, %s, %s, %s, 'queued', %s, %s) ON CONFLICT (user_id, url) DO NOTHING",
-            "INSERT OR IGNORE INTO jobs (user_id, url, company, role_title, location, status, created_at, updated_at) "
-            "VALUES (?, ?, ?, ?, ?, 'queued', ?, ?)",
-            (user_id, url, company, role_title, location, now, now),
+            "INSERT INTO jobs (user_id, url, company, role_title, location, posted_at, status, created_at, updated_at) "
+            "VALUES (%s, %s, %s, %s, %s, %s, 'queued', %s, %s) ON CONFLICT (user_id, url) DO NOTHING",
+            "INSERT OR IGNORE INTO jobs (user_id, url, company, role_title, location, posted_at, status, created_at, updated_at) "
+            "VALUES (?, ?, ?, ?, ?, ?, 'queued', ?, ?)",
+            (user_id, url, company, role_title, location, posted_at, now, now),
         )
         return True
+
+    def update_track(self, user_id: int, job_id: int, track: str) -> None:
+        self._exec(
+            "UPDATE jobs SET resume_track = %s, updated_at = %s WHERE user_id = %s AND id = %s",
+            "UPDATE jobs SET resume_track = ?, updated_at = ? WHERE user_id = ? AND id = ?",
+            (track, _utc_now(), user_id, job_id),
+        )
+
+    def save_score_only(
+        self,
+        user_id: int,
+        job_id: int,
+        *,
+        match_score: int,
+        summary: str,
+        description: str,
+        evaluation_json: str,
+        resume_track: str,
+    ) -> None:
+        self._exec(
+            """
+            UPDATE jobs
+            SET match_score = %s,
+                resume_track = COALESCE(NULLIF(%s, ''), resume_track),
+                summary = %s,
+                description = COALESCE(NULLIF(%s, ''), description),
+                evaluation_json = %s,
+                updated_at = %s
+            WHERE user_id = %s AND id = %s
+            """,
+            """
+            UPDATE jobs
+            SET match_score = ?,
+                resume_track = COALESCE(NULLIF(?, ''), resume_track),
+                summary = ?,
+                description = COALESCE(NULLIF(?, ''), description),
+                evaluation_json = ?,
+                updated_at = ?
+            WHERE user_id = ? AND id = ?
+            """,
+            (match_score, resume_track, summary, description, evaluation_json, _utc_now(), user_id, job_id),
+        )
 
     def update_description(self, user_id: int, job_id: int, description: str) -> None:
         self._exec(
