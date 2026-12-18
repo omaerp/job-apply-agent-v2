@@ -50,6 +50,17 @@ class BatchScoreResult(BaseModel):
     scores: list[BatchScoreItem] = Field(default_factory=list)
 
 
+class ExtFillAction(BaseModel):
+    field_id: str
+    value: str = ""
+    skip: bool = False
+
+
+class ExtFillPlan(BaseModel):
+    actions: list[ExtFillAction] = Field(default_factory=list)
+    needs_attention: list[str] = Field(default_factory=list)
+
+
 class JobEvaluation(BaseModel):
     company: str
     role_title: str
@@ -212,4 +223,37 @@ class GeminiCareerAI:
                 f"EXPERIENCE ENHANCER ANSWERS (EXTRA REAL PROJECTS):\n{dossier_text[:10000]}"
             ),
             schema=TailoredResume,
+        )
+
+    def generate_interview_prep(self, profile: dict[str, Any], resume_text: str, dossier_text: str, company: str, role_title: str, desc: str) -> str:
+        interaction = self.client.interactions.create(
+            model=self.model,
+            system_instruction=(
+                "You are an elite interview coach. Produce a sharp, scannable Interview Prep Sheet tailored to THIS "
+                "exact company and role, mapping the candidate's REAL projects from their resume & Experience Bank. "
+                "Include:\n1. 30-Second Positioning Pitch\n"
+                "2. Top 5 Likely Interview Questions + Exact Real Story to Tell\n"
+                "3. Key Company/Role Metrics & Concepts to Know\n"
+                "4. 3 High-Signal Questions to Ask the Interviewer."
+            ),
+            input=(
+                f"COMPANY: {company}\nROLE: {role_title}\n\nJOB DESCRIPTION:\n{desc[:10000]}\n\n"
+                f"RESUME:\n{resume_text[:6000]}\n\nEXPERIENCE BANK:\n{dossier_text[:6000]}"
+            ),
+        )
+        return interaction.output_text or "Could not generate interview prep."
+
+    def plan_extension_fill(self, profile: dict[str, Any], resume_text: str, qa_library: dict[str, str], fields: list[dict[str, Any]], page_title: str = "") -> ExtFillPlan:
+        return self._call(
+            system=(
+                "Map the candidate's truthful profile & learned Q&A library onto visible job application form fields. "
+                "PRIORITY: If a field matches LEARNED Q&A LIBRARY, always use that exact answer. "
+                "Never fabricate credentials or legal acknowledgments — set skip=true and add the label to needs_attention."
+            ),
+            prompt=(
+                f"PAGE: {page_title}\nLEARNED Q&A LIBRARY:\n{json.dumps(qa_library, indent=2)}\n\n"
+                f"PROFILE:\n{json.dumps(profile, indent=2)}\n\nRESUME EXCERPT:\n{resume_text[:4000]}\n\n"
+                f"FORM FIELDS:\n{json.dumps(fields[:60], indent=2)}"
+            ),
+            schema=ExtFillPlan,
         )

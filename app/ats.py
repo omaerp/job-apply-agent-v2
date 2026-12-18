@@ -82,6 +82,47 @@ def _fetch_lever(company: str, slug: str) -> list[dict[str, str]]:
     ]
 
 
+def _fetch_remotive() -> list[dict[str, str]]:
+    try:
+        r = requests.get("https://remotive.com/api/remote-jobs?limit=150", timeout=REQUEST_TIMEOUT, headers={"User-Agent": USER_AGENT})
+        r.raise_for_status()
+        return [
+            {
+                "company": item.get("company_name") or "Remote",
+                "title": item.get("title") or "",
+                "location": item.get("candidate_required_location") or "Remote",
+                "url": item.get("url") or "",
+                "posted_at": _norm_ts(item.get("publication_date")),
+            }
+            for item in r.json().get("jobs", [])
+        ]
+    except Exception:
+        return []
+
+
+def _fetch_remoteok() -> list[dict[str, str]]:
+    try:
+        r = requests.get("https://remoteok.com/api", timeout=REQUEST_TIMEOUT, headers={"User-Agent": USER_AGENT})
+        r.raise_for_status()
+        data = r.json()
+        out: list[dict[str, str]] = []
+        for item in data[1:151] if isinstance(data, list) else []:
+            if not isinstance(item, dict) or not item.get("position"):
+                continue
+            out.append(
+                {
+                    "company": item.get("company") or "Remote",
+                    "title": item.get("position") or "",
+                    "location": item.get("location") or "Remote",
+                    "url": item.get("apply_url") or item.get("url") or "",
+                    "posted_at": _norm_ts(item.get("date") or item.get("epoch")),
+                }
+            )
+        return out
+    except Exception:
+        return []
+
+
 def _fetch_one(entry: dict[str, Any]) -> tuple[str, list[dict[str, str]], str | None]:
     name = str(entry.get("name") or entry.get("slug") or "Unknown")
     ats = str(entry.get("ats") or "").strip().lower()
@@ -112,8 +153,10 @@ def discover_jobs(
     local_seen = set(seen_urls)
     seen_title_keys: set[tuple[str, str]] = set()
 
-    with ThreadPoolExecutor(max_workers=8) as pool:
+    with ThreadPoolExecutor(max_workers=14) as pool:
         futs = [pool.submit(_fetch_one, c) for c in companies]
+        futs.append(pool.submit(lambda: ("Remotive", _fetch_remotive(), None)))
+        futs.append(pool.submit(lambda: ("RemoteOK", _fetch_remoteok(), None)))
         for fut in as_completed(futs):
             _, jobs, err = fut.result()
             if err:

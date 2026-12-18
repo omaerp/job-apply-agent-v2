@@ -96,6 +96,8 @@ class MultiTenantStore:
                         status TEXT NOT NULL DEFAULT 'queued',
                         resume_track TEXT NOT NULL DEFAULT '',
                         posted_at TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT '',
+                        interview_prep TEXT NOT NULL DEFAULT '',
                         summary TEXT NOT NULL DEFAULT '',
                         description TEXT NOT NULL DEFAULT '',
                         evaluation_json TEXT NOT NULL DEFAULT '',
@@ -109,6 +111,8 @@ class MultiTenantStore:
                 )
                 conn.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS resume_track TEXT NOT NULL DEFAULT ''")
                 conn.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS posted_at TEXT NOT NULL DEFAULT ''")
+                conn.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS notes TEXT NOT NULL DEFAULT ''")
+                conn.execute("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS interview_prep TEXT NOT NULL DEFAULT ''")
                 conn.execute(
                     """
                     CREATE TABLE IF NOT EXISTS kv_store (
@@ -153,6 +157,8 @@ class MultiTenantStore:
                         status TEXT NOT NULL DEFAULT 'queued',
                         resume_track TEXT NOT NULL DEFAULT '',
                         posted_at TEXT NOT NULL DEFAULT '',
+                        notes TEXT NOT NULL DEFAULT '',
+                        interview_prep TEXT NOT NULL DEFAULT '',
                         summary TEXT NOT NULL DEFAULT '',
                         description TEXT NOT NULL DEFAULT '',
                         evaluation_json TEXT NOT NULL DEFAULT '',
@@ -441,6 +447,35 @@ class MultiTenantStore:
             "UPDATE jobs SET status = ?, updated_at = ? WHERE user_id = ? AND id = ?",
             (status, _utc_now(), user_id, job_id),
         )
+
+    def update_notes(self, user_id: int, job_id: int, notes: str) -> None:
+        self._exec(
+            "UPDATE jobs SET notes = %s, updated_at = %s WHERE user_id = %s AND id = %s",
+            "UPDATE jobs SET notes = ?, updated_at = ? WHERE user_id = ? AND id = ?",
+            (notes, _utc_now(), user_id, job_id),
+        )
+
+    def save_interview_prep(self, user_id: int, job_id: int, prep: str) -> None:
+        self._exec(
+            "UPDATE jobs SET interview_prep = %s, updated_at = %s WHERE user_id = %s AND id = %s",
+            "UPDATE jobs SET interview_prep = ?, updated_at = ? WHERE user_id = ? AND id = ?",
+            (prep, _utc_now(), user_id, job_id),
+        )
+
+    def get_qa_library(self, user_id: int) -> dict[str, str]:
+        return dict(self.get_kv(f"qa:{user_id}", {}) or {})
+
+    def merge_qa_library(self, user_id: int, updates: dict[str, str]) -> int:
+        cur = self.get_qa_library(user_id)
+        added = 0
+        for k, v in updates.items():
+            kc, vc = " ".join(str(k).split()).strip().rstrip("*").strip(), str(v).strip()
+            if kc and vc and cur.get(kc) != vc:
+                cur[kc] = vc
+                added += 1
+        if added:
+            self.set_kv(f"qa:{user_id}", cur)
+        return added
 
     def save_tailored(
         self,

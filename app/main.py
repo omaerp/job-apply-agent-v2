@@ -11,6 +11,7 @@ from typing import Any
 
 from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, HTTPException, Request, Response, UploadFile
+from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 from pypdf import PdfReader
 
@@ -26,6 +27,13 @@ load_dotenv()
 FREE_TAILOR_LIMIT = int(os.getenv("FREE_TAILOR_LIMIT", "25"))
 
 app = FastAPI(title="Job Apply Agent v2")
+app.add_middleware(
+    CORSMiddleware,
+    allow_origin_regex=r"chrome-extension://.*|https://.*\.vercel\.app",
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 _store: MultiTenantStore | None = None
 _auth: UserAuth | None = None
@@ -207,6 +215,8 @@ APP_HTML = """<!doctype html>
   .b-prepped { background:#ede9fe; color:#5b21b6; }
   .b-approved { background:#dbeafe; color:#1e40af; }
   .b-submitted { background:#dcfce7; color:#166534; }
+  .b-interviewing { background:#fef9c3; color:#854d0e; }
+  .b-offer { background:#bbf7d0; color:#14532d; }
   .b-skipped { background:#f5f5f4; color:#a8a29e; }
   .score-badge { background:#e7e5e4; color:#1c1917; margin-right:4px; }
   .score-high { background:#dcfce7; color:#166534; }
@@ -338,6 +348,8 @@ APP_HTML = """<!doctype html>
         <button class="tab active" data-f="queue" onclick="setFilter('queue')">Queue</button>
         <button class="tab" data-f="approved" onclick="setFilter('approved')">Approved</button>
         <button class="tab" data-f="submitted" onclick="setFilter('submitted')">Submitted</button>
+        <button class="tab" data-f="interviewing" onclick="setFilter('interviewing')">Interviewing</button>
+        <button class="tab" data-f="offer" onclick="setFilter('offer')">Offer</button>
         <button class="tab" data-f="skipped" onclick="setFilter('skipped')">Skipped</button>
         <button class="tab" data-f="all" onclick="setFilter('all')">All</button>
       </div>
@@ -511,9 +523,11 @@ async function loadJobs(keep=true){
   const qCnt = jobs.filter(j=>j.status==='queued'||j.status==='prepped').length;
   const appCnt = jobs.filter(j=>j.status==='approved').length;
   const subCnt = jobs.filter(j=>j.status==='submitted').length;
+  const intCnt = jobs.filter(j=>j.status==='interviewing').length;
+  const offCnt = jobs.filter(j=>j.status==='offer').length;
   const skipCnt = jobs.filter(j=>j.status==='skipped').length;
-  document.getElementById('stats-pill').innerHTML = `Queue: <b>${qCnt}</b> &bull; Approved: <b>${appCnt}</b> &bull; Submitted: <b>${subCnt}</b>`;
-  const labels = {queue:`Queue (${qCnt})`, approved:`Approved (${appCnt})`, submitted:`Submitted (${subCnt})`, skipped:`Skipped (${skipCnt})`, all:`All (${jobs.length})`};
+  document.getElementById('stats-pill').innerHTML = `Queue: <b>${qCnt}</b> &bull; Approved: <b>${appCnt}</b> &bull; Submitted: <b>${subCnt}</b>${intCnt ? ` &bull; Interviews: <b>${intCnt}</b>` : ''}`;
+  const labels = {queue:`Queue (${qCnt})`, approved:`Approved (${appCnt})`, submitted:`Submitted (${subCnt})`, interviewing:`Interviewing (${intCnt})`, offer:`Offer (${offCnt})`, skipped:`Skipped (${skipCnt})`, all:`All (${jobs.length})`};
   document.querySelectorAll('#filter-tabs .tab').forEach(b=>{ if(labels[b.dataset.f]) b.textContent = labels[b.dataset.f]; });
   renderList();
   const vis = filtered();
@@ -598,6 +612,16 @@ function renderDetail(){
       </h2>
       <iframe class="pdf-frame" src="${pdfUrl}"></iframe>
     </div>`;
+  } else if(currentTab==='prep'){
+    body = `
+      <div class="section">
+        <h2>Role-Specific Interview Prep Sheet <button class="btn-dark" style="padding:4px 10px;font-size:11px;" ${busy?'disabled':''} onclick="runPrep(${j.id})">${busy ? 'Generating...' : (j.interview_prep ? 'Regenerate Prep' : 'Generate Interview Prep')}</button></h2>
+        <div class="desc-text">${esc(j.interview_prep || 'Click "Generate Interview Prep" to get your 30-sec pitch, top 5 likely questions mapped to your real projects, key metrics, and smart questions to ask.')}</div>
+      </div>
+      <div class="section">
+        <h2>My Notes (Recruiter, Referral, Interview Dates) <button class="btn-soft" style="padding:4px 10px;font-size:11px;" onclick="saveNotes(${j.id})">Save Notes</button></h2>
+        <textarea id="job-notes" rows="4" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);font-family:inherit;font-size:13px;" placeholder="Recruiter name, referral contact, call dates, comp notes...">${esc(j.notes || '')}</textarea>
+      </div>`;
   } else {
     body = `${ev ? `<div class="section"><h2>AI Match Score: <b>${ev.match_score}/100</b></h2><p style="font-size:13.5px;margin:0 0 8px 0;">${esc(ev.summary)}</p>
       <div class="hl-pos" style="font-size:13px;"><b>Strengths:</b><ul>${(ev.strengths||[]).map(x=>`<li>${esc(x)}</li>`).join('')}</ul></div>
@@ -611,7 +635,9 @@ function renderDetail(){
       <div class="actions">
         <button class="btn-dark" ${busy?'disabled':''} onclick="runTailor(${j.id})">${busy ? 'Scoring...' : '1. Score & Cover Letter (~4s)'}</button>
         <button class="btn-soft" onclick="setStatus(${j.id}, 'approved', true)">Approve</button>
-        <button class="btn-soft" onclick="setStatus(${j.id}, 'submitted', true)">Mark Submitted</button>
+        <button class="btn-soft" onclick="setStatus(${j.id}, 'submitted', true)">Submitted</button>
+        <button class="btn-soft" onclick="setStatus(${j.id}, 'interviewing', false)">Interviewing</button>
+        <button class="btn-soft" onclick="setStatus(${j.id}, 'offer', false)">Offer</button>
         <button class="btn-red" onclick="setStatus(${j.id}, 'skipped', true)">Skip / Next</button>
         <a href="${esc(j.url)}" target="_blank" rel="noopener"><button class="btn-ghost" type="button">Apply on Site ↗</button></a>
       </div>
@@ -620,6 +646,7 @@ function renderDetail(){
       <button class="vtab ${currentTab==='description'?'active':''}" onclick="setTab('description')">Job Description</button>
       <button class="vtab ${currentTab==='resume'?'active':''}" onclick="setTab('resume')">Resume PDF (${esc(track)})</button>
       <button class="vtab ${currentTab==='tailored'?'active':''}" onclick="setTab('tailored')">Score &amp; Cover Letter ${ev?`(${ev.match_score})`:''}</button>
+      <button class="vtab ${currentTab==='prep'?'active':''}" onclick="setTab('prep')">Interview Prep &amp; Notes ${j.interview_prep?'✓':''}</button>
     </div>
     ${body}`;
 }
@@ -670,6 +697,23 @@ async function changeTrack(id, track){
   currentJob.resume_track = track;
   toast(`Switched resume track to ${track}`);
   renderDetail();
+}
+
+async function runPrep(id){
+  busy = true; renderDetail();
+  try{
+    const r = await api(`/api/jobs/${id}/prep`,{method:'POST',body:'{}'});
+    currentJob.interview_prep = r.interview_prep;
+    toast('Interview Prep Sheet ready!');
+  }catch(e){ toast('Error: '+e.message); }
+  finally{ busy = false; renderDetail(); }
+}
+
+async function saveNotes(id){
+  const notes = document.getElementById('job-notes')?.value || '';
+  await api(`/api/jobs/${id}/notes`,{method:'POST',body:JSON.stringify({notes})});
+  currentJob.notes = notes;
+  toast('Notes saved!');
 }
 
 async function setStatus(id, status, moveNext){
@@ -1013,6 +1057,61 @@ async def api_status(job_id: int, req: Request) -> dict[str, Any]:
     body = await req.json()
     get_store().update_status(int(user["id"]), job_id, str(body.get("status") or "skipped"))
     return {"ok": True}
+
+
+@app.post("/api/jobs/{job_id}/notes")
+async def api_notes(job_id: int, req: Request) -> dict[str, Any]:
+    user = require_user(req)
+    body = await req.json()
+    get_store().update_notes(int(user["id"]), job_id, str(body.get("notes") or ""))
+    return {"ok": True}
+
+
+@app.post("/api/jobs/{job_id}/prep")
+def api_prep(job_id: int, req: Request) -> dict[str, Any]:
+    user = require_user(req)
+    uid = int(user["id"])
+    store = get_store()
+    job = store.get_job(uid, job_id)
+    if not job:
+        raise HTTPException(status_code=404, detail="Job not found")
+    prof_row = store.get_profile(uid)
+    desc = job.get("description") or fetch_job_description(job["url"])
+    prep = GeminiCareerAI().generate_interview_prep(
+        prof_row.get("profile") or {},
+        prof_row.get("resume_text") or "",
+        prof_row.get("dossier_text") or "",
+        job.get("company") or "",
+        job.get("role_title") or "",
+        desc,
+    )
+    store.save_interview_prep(uid, job_id, prep)
+    return {"ok": True, "interview_prep": prep}
+
+
+@app.post("/api/ext/plan-fill")
+async def api_ext_plan_fill(req: Request) -> dict[str, Any]:
+    user = require_user(req)
+    uid = int(user["id"])
+    body = await req.json()
+    prof_row = get_store().get_profile(uid)
+    qa = get_store().get_qa_library(uid)
+    plan = GeminiCareerAI().plan_extension_fill(
+        prof_row.get("profile") or {},
+        prof_row.get("resume_text") or "",
+        qa,
+        body.get("fields") or [],
+        str(body.get("page_title") or ""),
+    )
+    return plan.model_dump()
+
+
+@app.post("/api/ext/learn-qa")
+async def api_ext_learn_qa(req: Request) -> dict[str, Any]:
+    user = require_user(req)
+    body = await req.json()
+    added = get_store().merge_qa_library(int(user["id"]), body.get("answers") or {})
+    return {"ok": True, "learned": added}
 
 
 @app.post("/api/jobs/{job_id}/tailor")
