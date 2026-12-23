@@ -7,6 +7,7 @@ from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 from io import BytesIO
+from pathlib import Path
 from typing import Any
 
 from dotenv import load_dotenv
@@ -267,11 +268,43 @@ APP_HTML = """<!doctype html>
   <div class="toolbar">
     <span class="pill" id="stats-pill"></span>
     <button class="btn-soft" id="btn-score-all" onclick="runScoreAll()">Auto-Score New Jobs</button>
+    <button class="btn-ghost" onclick="openExtModal()">Chrome Extension</button>
     <button class="btn-ghost" onclick="openWizard()">My Profile &amp; Enhancer</button>
     <button class="btn-dark" id="btn-disc" onclick="runDiscover()">Discover New Jobs</button>
     <button class="btn-ghost" onclick="logout()">Sign Out</button>
   </div>
 </header>
+
+<div class="wizard-backdrop" id="ext-modal">
+  <div class="wizard" style="width:620px;">
+    <h2>Chrome Extension — 1-Click Auto-Fill <button class="btn-ghost" style="padding:4px 10px;font-size:12px;" onclick="closeExtModal()">Close</button></h2>
+    <p style="font-size:13.5px;color:var(--muted);margin:0 0 14px 0;line-height:1.5;">
+      Everything on this website works with <b>zero installs</b> (job discovery, AI scoring, 3 tailored Role-Track PDFs, cover letters, and interview prep).
+      To get <b>1-click form auto-fill</b> on Greenhouse, Ashby, and Lever applications inside Chrome, install our lightweight extension in 30 seconds:
+    </p>
+    <div style="margin-bottom:14px;">
+      <a href="/api/extension/download" download="job-apply-agent-extension.zip" style="display:inline-block;background:#292524;color:#fafaf9;text-decoration:none;padding:10px 16px;border-radius:8px;font-size:13.5px;font-weight:600;">Download Chrome Extension (.zip)</a>
+    </div>
+    <div class="preset-group" style="line-height:1.65;font-size:13.5px;">
+      <b>4-Step Install (30 seconds, no coding required)</b>
+      <ol style="margin:6px 0 0 18px;padding:0;">
+        <li><b>Unzip</b> the downloaded <code>job-apply-agent-extension.zip</code> file.</li>
+        <li>Open a new Chrome tab and go to <code>chrome://extensions</code> <button class="btn-soft" style="padding:2px 8px;font-size:11.5px;margin-left:4px;" onclick="navigator.clipboard.writeText('chrome://extensions');toast('Copied chrome://extensions')">Copy</button></li>
+        <li>Turn <b>Developer mode</b> ON (toggle in the top-right corner).</li>
+        <li>Click <b>Load unpacked</b> (top-left) and select the unzipped <code>job-apply-agent-extension</code> folder.</li>
+      </ol>
+    </div>
+    <div class="preset-group" style="margin-top:10px;font-size:13px;line-height:1.55;">
+      <b>How to use it</b>
+      <div style="margin-top:4px;color:#57534e;">
+        1. Pin <b>Job Apply Agent</b> via the puzzle-piece icon in Chrome's toolbar.<br/>
+        2. Stay signed in to this dashboard in a Chrome tab.<br/>
+        3. Open any job application, click the extension icon, select <b>v2 (Multi-User)</b>, and hit <b>Auto-Fill This Application</b>.<br/>
+        4. After you fill any extra custom questions, click <b>Save My New Answers</b> so the agent remembers them for future apps!
+      </div>
+    </div>
+  </div>
+</div>
 
 <div class="wizard-backdrop" id="wizard">
   <div class="wizard">
@@ -441,6 +474,8 @@ function populateWizard(){
 
 function openWizard(){ document.getElementById('wizard').style.display='flex'; }
 function closeWizard(){ document.getElementById('wizard').style.display='none'; }
+function openExtModal(){ document.getElementById('ext-modal').style.display='flex'; }
+function closeExtModal(){ document.getElementById('ext-modal').style.display='none'; }
 
 async function uploadAndAutoFill(){
   const fileEl = document.getElementById('w-file');
@@ -1104,6 +1139,18 @@ async def api_ext_plan_fill(req: Request) -> dict[str, Any]:
         str(body.get("page_title") or ""),
     )
     return plan.model_dump()
+
+
+@app.get("/api/extension/download")
+def api_extension_download() -> Response:
+    bundle = Path(__file__).resolve().parent / "extension_bundle" / "job-apply-agent-extension.zip"
+    if not bundle.exists():
+        raise HTTPException(status_code=404, detail="Extension bundle not found")
+    return Response(
+        content=bundle.read_bytes(),
+        media_type="application/zip",
+        headers={"Content-Disposition": 'attachment; filename="job-apply-agent-extension.zip"'},
+    )
 
 
 @app.post("/api/ext/learn-qa")
